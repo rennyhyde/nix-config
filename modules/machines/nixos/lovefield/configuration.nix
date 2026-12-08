@@ -767,4 +767,7 @@ in
 
   home-manager.users.galac.programs.zsh.shellAliases.rebuild =
     "cd /etc/nixos; sudo git pull; sudo nixos-rebuild switch --flake .#lovefield";
+
+  home-manager.users.galac.programs.zsh.shellAliases.pn-admin =
+    "sudo /srv/pcktnz-web/target/release/server admin";
 }
