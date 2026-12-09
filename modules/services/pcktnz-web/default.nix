@@ -7,11 +7,10 @@ in {
   #
   # This is a DEV deployment: the binary is built by hand on lovefield from a
   # git checkout (not by Nix), and this module only runs it and puts it behind
-  # Caddy. It is a feedback preview, not the production site: expose it either
-  # internalOnly (LAN/VPN-only) or with basicAuth (public, shared password).
-  # Never expose it with neither — chat and the email signup have no rate
-  # limiting yet, so an open instance is a spam target. With basicAuth, also
-  # add its hostname to services.cloudflare-dyndns.domains so WAN can resolve it.
+  # Caddy. On lovefield it is public behind Cloudflare's proxy (caddy-server
+  # expose `cloudflare = true`, DDNS zone `proxied = true`); the app does its
+  # own rate limiting and moderation. A public hostname also needs to be in a
+  # cloudflare-dyndns domain list so WAN can resolve it.
   #
   # One-time setup on lovefield (full runbook: lovefield readme.md, "pcktnz-web"):
   #   git clone https://git.audioboss.win/galac/pcktnz-web <srcDir>   # as galac
@@ -26,8 +25,8 @@ in {
   # Usage in a machine's configuration.nix:
   #   services.pcktnz-web.enable = true;
   #   services.caddy-server.expose = [
-  #     { domain = "pocketnoise.net"; subdomain = null; port = config.services.pcktnz-web.port; internalOnly = true; }
-  #     # or, public:  basicAuth = { user = "preview"; hash = "$2a$14$..."; };
+  #     { domain = "pocketnoise.net"; subdomain = null; port = config.services.pcktnz-web.port; cloudflare = true; }
+  #     # or LAN/VPN-only: internalOnly = true; or a shared password: basicAuth = { user = "preview"; hash = "$2a$14$..."; };
   #   ];
 
   options.services.pcktnz-web = {

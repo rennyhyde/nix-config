@@ -365,7 +365,7 @@ Files live as plain files in `/mnt/storage/filebrowser/files`; the user db and t
    ```
    Check `acme-order-renew-pocketnoise.net`, not `acme-pocketnoise.net`. The latter only makes a self-signed placeholder and always succeeds (see Caddy → Checking the cert). If the token was missing at activation, rerun `rebuild` after adding it: the activation script writes `/etc/cloudflare/acme-env-pocketnoise.net` and makes the token acme-readable. Then run `sudo systemctl restart acme-order-renew-pocketnoise.net`.
 
-Personal site (Rust: Leptos SSR + wasm hydration on Axum), run as a **dev deployment**: `services.pcktnz-web` (`modules/services/pcktnz-web/`) only runs a binary that is built by hand from a git checkout in `/srv/pcktnz-web`, and Caddy serves it at `https://pocketnoise.net` (`www.` and the old `pcktnz.audioboss.win` redirect there). It is a **public feedback preview behind HTTP basic auth**: LAN/VPN clients get straight in, WAN clients must enter the shared `preview` password (Caddy `basicAuth` on the expose entry; the hostname is in `cloudflare-dyndns-zones.pocketnoise` so WAN can resolve it). Don't drop the password without adding rate limiting first: chat and the email signup accept anything, so an open instance gets spammed. Listens on `127.0.0.1:3100` (3000 is AdGuard's web UI). Runs as a `DynamicUser`; SQLite db and the resized-image cache live in `/var/lib/pcktnz-web/`, the checkout is read-only to the service. `ffmpeg-headless` is on the unit's path (video sizes + thumbnail stills).
+Personal site (Rust: Leptos SSR + wasm hydration on Axum), run as a **dev deployment**: `services.pcktnz-web` (`modules/services/pcktnz-web/`) only runs a binary that is built by hand from a git checkout in `/srv/pcktnz-web`, and Caddy serves it at `https://pocketnoise.net` (`www.` and the old `pcktnz.audioboss.win` redirect there). It is **public, behind Cloudflare's proxy** (orange cloud): `cloudflare-dyndns-zones.pocketnoise` sets `proxied = true`, and the Caddy expose entry has `cloudflare = true`, so WAN requests must come from Cloudflare's ranges (anything else gets 403) and the app gets the visitor's address as the sole `X-Forwarded-For` entry. LAN/VPN clients resolve it to lovefield via AdGuard and connect directly. The app does its own rate limiting and moderation (admin TUI: `pn-admin`). Cloudflare dashboard settings it relies on: SSL mode Full (strict); Rocket Loader and Email Address Obfuscation off (both rewrite the HTML and break hydration); a cache rule making `/pkg/*` (URI path) eligible for cache with the origin's Cache-Control; a cache-bypass rule for video extensions; a rate-limiting rule on `/api/`. Listens on `127.0.0.1:3100` (3000 is AdGuard's web UI). Runs as a `DynamicUser`; SQLite db and the resized-image cache live in `/var/lib/pcktnz-web/`, the checkout is read-only to the service. `ffmpeg-headless` is on the unit's path (video sizes + thumbnail stills).
 
 ### First Time Setup
 1. Rebuild lovefield (`rebuild`). This creates `/srv/pcktnz-web` (owned by galac) and the unit, which stays inactive until a binary exists — no failure in the meantime.
@@ -380,16 +380,18 @@ Personal site (Rust: Leptos SSR + wasm hydration on Axum), run as a **dev deploy
    cd /srv/pcktnz-web && nix develop -c cargo leptos build --release
    sudo systemctl restart pcktnz-web
    ```
-4. Visit `https://pocketnoise.net`: no prompt from the LAN or over WireGuard, a password prompt from anywhere else. `journalctl -u pcktnz-web -f` for logs (any `SendWrapper`/panic line is an SSR bug, see the site's CLAUDE.md).
+4. Visit `https://pocketnoise.net`. `journalctl -u pcktnz-web -f` for logs (any `SendWrapper`/panic line is an SSR bug, see the site's CLAUDE.md).
 
-### Preview password
-Set, rotate, or revoke: generate a new hash on lovefield, paste it into the `pcktnz` entry of `services.caddy-server.expose` in `configuration.nix`, commit, and rebuild. The old password stops working right away.
+### Backups
+`services.pcktnz-web.backup.dir` (`~/backups/pcktnz-web`) gets a daily `sqlite3 .backup` snapshot from the `pcktnz-web-backup` timer, integrity-checked and kept 14 days. That dir is shared from galac's Syncthing as Send Only (staggered versioning on the receiving machine). Take one now: `sudo systemctl start pcktnz-web-backup`. Restore: stop the service, copy a snapshot over `/var/lib/private/pcktnz-web/site.db` (delete any `site.db-wal`/`-shm` beside it), start the service.
+
+### Checking Cloudflare
+From the LAN, AdGuard skips Cloudflare; force it with a Cloudflare address:
 ```sh
-nix run nixpkgs#caddy -- hash-password   # prompts; caddy isn't on $PATH, the service runs it from the store
+IP=$(dig +short @1.1.1.1 pocketnoise.net | head -1)
+WASM=$(curl -s --resolve "pocketnoise.net:443:$IP" https://pocketnoise.net/ | grep -oE '/pkg/site\.[^"]+\.wasm' | head -1)
+curl -s -o /dev/null -D - --resolve "pocketnoise.net:443:$IP" "https://pocketnoise.net$WASM" | grep -i cf-cache-status   # HIT on a repeat
 ```
-The build refuses anything that isn't a bcrypt hash (including the `REPLACE_WITH_BCRYPT_HASH` placeholder), because a bad hash would fail Caddy's whole config and take every vhost down. RSS readers can't answer a password prompt; testers can subscribe to `https://preview:<pw>@pocketnoise.net/blog/rss.xml`.
-
-The chat and signup data from the preview is disposable: wipe it before the real launch with `sudo systemctl stop pcktnz-web && sudo rm /var/lib/private/pcktnz-web/site.db && sudo systemctl start pcktnz-web` (the schema is recreated on start).
 
 ### Updating
 `cd /srv/pcktnz-web && ./deploy/lovefield.sh` — pull, `git lfs pull`, release build, restart. `--no-pull` rebuilds local edits.
@@ -412,7 +414,7 @@ sudo systemctl restart forgejo-runner-lovefield
 ### Gotchas
 - `wasm-bindgen-cli` in the repo's `flake.nix` must match `wasm-bindgen` in `Cargo.lock` exactly. If a `cargo update` bumps it and the build fails with a schema/version mismatch, change the `wasm-bindgen-cli_0_2_NNN` attribute in `flake.nix` (nixpkgs ships one package per version).
 - The COURSEWORK installation only works if `content/coursework` was pulled (LFS) — otherwise it shows an empty manifest.
-- The chat WebSocket goes through Caddy as `wss://pocketnoise.net/ws`; no extra Caddy config needed. Browsers resend the basic-auth credentials on that same-origin upgrade.
+- The chat WebSocket goes through Cloudflare and Caddy as `wss://pocketnoise.net/ws`; no extra config needed. Cloudflare drops WebSockets idle for 100 s, so the server pings every 30 s.
 - RSS links come from `SITE_URL`, which the module sets from `services.pcktnz-web.siteUrl` (default `https://pocketnoise.net`).
 
 ## Samba

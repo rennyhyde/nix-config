@@ -80,7 +80,7 @@ in
     ../../../services/qbittorrent-vpn # qBittorrent, confined to that netns
     ../../../services/projectsend     # large-file sharing for external partners
     ../../../services/filebrowser-quantum # web file manager + share links (files.audioboss.win)
-    ../../../services/pcktnz-web      # personal site, dev deployment (public preview behind basic auth)
+    ../../../services/pcktnz-web      # personal site (public, behind Cloudflare's proxy)
   ];
 
   networking.hostName = "lovefield";
@@ -191,10 +191,9 @@ in
   # pcktnz-web dev server: built by hand from /srv/pcktnz-web (see the module
   # header and readme.md). Served at pocketnoise.net (a zone in a separate
   # Cloudflare account, hence its own token — see caddy-server.extraDomains and
-  # cloudflare-dyndns-zones) as a feedback preview: LAN/VPN clients get straight
-  # in, everyone else needs the shared basic-auth password (see the
-  # caddy-server expose entry), which keeps the unauthenticated chat and signup
-  # form away from spambots.
+  # cloudflare-dyndns-zones). Public, behind Cloudflare's proxy: WAN visitors
+  # come through Cloudflare, LAN/VPN clients connect directly (see the
+  # caddy-server expose entry). Chat and signup are rate-limited in the app.
   services.pcktnz-web = {
     enable  = true;
     siteUrl = "https://pocketnoise.net";
@@ -239,7 +238,7 @@ in
     apiTokenFile = "/etc/cloudflare/pocketnoise-api-token";
     proxied      = true;
     domains = [
-      "pocketnoise.net"      # pcktnz-web public preview, password-protected for WAN clients
+      "pocketnoise.net"      # pcktnz-web
       "www.pocketnoise.net"  # redirects to the apex
     ];
   };
@@ -282,7 +281,7 @@ in
           # packets on enp3s0 even though 10.134.0.1 belongs to wg0.
           { domain = "audioboss.win"; answer = "10.134.0.1"; enabled = true;}
           { domain = "*.audioboss.win"; answer = "10.134.0.1"; enabled = true;}
-          # Same for pocketnoise.net, so LAN/VPN clients skip pcktnz-web's basic auth.
+          # Same for pocketnoise.net, so LAN/VPN clients reach pcktnz-web directly.
           { domain = "pocketnoise.net"; answer = "10.134.0.1"; enabled = true;}
           { domain = "*.pocketnoise.net"; answer = "10.134.0.1"; enabled = true;}
         ];
@@ -672,7 +671,7 @@ in
       }
       {
         Dev = [
-          { "pcktnz-web" = { href = "https://pocketnoise.net"; description = "Personal site (public preview, password for WAN)"; }; }
+          { "pcktnz-web" = { href = "https://pocketnoise.net"; description = "Personal site (public, via Cloudflare)"; }; }
         ];
       }
     ];
@@ -724,17 +723,13 @@ in
       { subdomain = "share";     port = config.services.projectsend.port; }  # ProjectSend (public — see services.projectsend above)
       # FileBrowser Quantum (public). Needs the real Host header for its cookies/URLs.
       { subdomain = "files";     port = config.services.filebrowser-quantum.port; rewriteHost = false; }
-      # pcktnz-web dev site: public preview, WAN clients need this password.
-      # Generate the hash on lovefield (rotate/revoke = new hash + rebuild):
-      #   nix run nixpkgs#caddy -- hash-password
-      # Behind Cloudflare's proxy: WAN traffic must come through Cloudflare,
+      # pcktnz-web: public. Behind Cloudflare's proxy: WAN traffic must come through Cloudflare,
       # and the app sees the real visitor (see caddy-server's `cloudflare`).
       {
         domain     = "pocketnoise.net";
         subdomain  = null;  # apex
         port       = config.services.pcktnz-web.port;
         cloudflare = true;
-        basicAuth = { user = "preview"; hash = "$2a$14$zV06hxY8jAmKEDw6emPXuu4tIgpUHuMlEJdUPvL/SR9TT4Hp8cnTy"; };
       }
     ];
   };
