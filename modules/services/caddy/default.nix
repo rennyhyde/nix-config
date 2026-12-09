@@ -11,6 +11,19 @@ let
     if domain == cfg.domain then "/etc/cloudflare/acme-env"
     else "/etc/cloudflare/acme-env-${domain}";
 
+  # Cloudflare's edge addresses, from https://www.cloudflare.com/ips (fetched
+  # 2026-12-08; they change rarely, but check now and then). Requests from
+  # these are trusted to name the real visitor in Cf-Connecting-Ip.
+  cloudflareRanges = [
+    "173.245.48.0/20" "103.21.244.0/22" "103.22.200.0/22" "103.31.4.0/22"
+    "141.101.64.0/18" "108.162.192.0/18" "190.93.240.0/20" "188.114.96.0/20"
+    "197.234.240.0/22" "198.41.128.0/17" "162.158.0.0/15" "104.16.0.0/13"
+    "104.24.0.0/14" "172.64.0.0/13" "131.0.72.0/22"
+    "2400:cb00::/32" "2606:4700::/32" "2803:f800::/32" "2405:b500::/32"
+    "2405:8100::/32" "2a06:98c0::/29" "2c0f:f248::/32"
+  ];
+  anyCloudflare = builtins.any (svc: svc.cloudflare) cfg.expose;
+
   svcDomain = svc: if svc.domain == null then cfg.domain else svc.domain;
   svcHost   = svc:
     if svc.subdomain == null then svcDomain svc
@@ -37,6 +50,8 @@ in {
   #       { subdomain = "beta";  port = 3100; basicAuth = { user = "preview"; hash = "$2a$14$..."; }; }
   #       # A zone from extraDomains; subdomain = null serves the apex.
   #       { domain = "example.net"; subdomain = null; port = 3200; }
+  #       # Orange-clouded in Cloudflare: only Cloudflare (and LAN/VPN) may connect.
+  #       { subdomain = "www"; port = 3300; cloudflare = true; }
   #     ];
   #     # Extra zones get their own wildcard cert, issued with their own token.
   #     extraDomains."example.net".cloudflareTokenFile = "/etc/cloudflare/example-net-api-token";
@@ -132,6 +147,21 @@ in {
             default     = null;
             description = "Require HTTP basic auth from clients outside vpnSubnet/lanSubnet; internal clients get in without it.";
           };
+          cloudflare = lib.mkOption {
+            type        = lib.types.bool;
+            default     = false;
+            description = ''
+              The hostname is proxied by Cloudflare (orange cloud). Then:
+              - WAN requests must come from Cloudflare; anyone else (someone
+                who found the origin IP) gets 403, so they can't skip
+                Cloudflare's rules. LAN/VPN clients still connect directly.
+              - The visitor's address comes from Cf-Connecting-Ip (trusted
+                only from Cloudflare's ranges) and reaches the upstream as the
+                sole X-Forwarded-For entry; otherwise every visitor would look
+                like a Cloudflare server to the upstream's rate limits.
+              Pair it with `proxied = true` on the hostname's DDNS zone.
+            '';
+          };
         };
       });
       default     = [];
@@ -170,7 +200,11 @@ in {
         assertion = lib.hasPrefix "$2" svc.basicAuth.hash;
         message   = "services.caddy-server.expose.${svcHost svc}: basicAuth.hash must be a bcrypt hash (generate with `nix run nixpkgs#caddy -- hash-password`)";
       }
-    ]) cfg.expose;
+    ]) cfg.expose
+    ++ map (svc: {
+      assertion = !(svc.cloudflare && svc.internalOnly);
+      message   = "services.caddy-server.expose.${svcHost svc}: internalOnly and cloudflare are mutually exclusive";
+    }) cfg.expose;
 
     # Build the ACME environment file for each zone from its bare token file.
     # CF_DNS_API_TOKEN_FILE tells lego to read the token from a file,
@@ -214,7 +248,18 @@ in {
     services.caddy = {
       enable = true;
       # Disable Caddy's built-in cert management; security.acme handles it.
-      globalConfig = "auto_https off";
+      # With any Cloudflare-proxied host: trust Cloudflare's edge to name the
+      # visitor, which sets {client_ip} (used by the cloudflare vhosts' proxy).
+      # This server-wide setting is inert elsewhere: only requests that really
+      # arrive from Cloudflare's ranges are affected, and the access matchers
+      # use remote_ip (the TCP peer), which ignores it.
+      globalConfig = "auto_https off" + lib.optionalString anyCloudflare ''
+
+        servers {
+          trusted_proxies static ${lib.concatStringsSep " " cloudflareRanges}
+          client_ip_headers Cf-Connecting-Ip
+        }
+      '';
 
       virtualHosts =
         # HTTP → HTTPS redirects for apex and all subdomains of every zone
@@ -227,14 +272,31 @@ in {
           let
             # Rewrite Host to the upstream address so services that validate
             # the Host header (e.g. Syncthing CSRF check) accept the request.
-            proxy = if svc.rewriteHost then ''
-              reverse_proxy localhost:${toString svc.port} {
-                header_up Host "127.0.0.1:${toString svc.port}"
-              }
-            '' else ''
+            # Behind Cloudflare, replace X-Forwarded-For with just the visitor:
+            # Caddy would otherwise append the Cloudflare edge it trusts, and
+            # upstreams that take the rightmost entry (pcktnz-web) would see
+            # that instead.
+            headerUp = lib.optional svc.rewriteHost ''header_up Host "127.0.0.1:${toString svc.port}"''
+              ++ lib.optional svc.cloudflare "header_up X-Forwarded-For {client_ip}";
+            proxy = if headerUp == [] then ''
               reverse_proxy localhost:${toString svc.port}
+            '' else ''
+              reverse_proxy localhost:${toString svc.port} {
+                ${lib.concatStringsSep "\n    " headerUp}
+              }
+            '';
+            auth = lib.optionalString (svc.basicAuth != null) ''
+              basic_auth {
+                ${svc.basicAuth.user} ${svc.basicAuth.hash}
+              }
             '';
             internalSubnets = builtins.filter (s: s != null) [ cfg.vpnSubnet cfg.lanSubnet ];
+            internalBranch = lib.optionalString (internalSubnets != []) ''
+              @internal remote_ip ${lib.concatStringsSep " " internalSubnets}
+              handle @internal {
+                ${proxy}
+              }
+            '';
           in {
             name  = svcHost svc;
             value = {
@@ -263,16 +325,23 @@ in {
                     respond "Internal network required" 403
                   }
                 }
-              '' else if svc.basicAuth != null then ''
+              '' else if svc.cloudflare then ''
                 route {
-                  @internal remote_ip ${lib.concatStringsSep " " internalSubnets}
-                  handle @internal {
+                  ${internalBranch}
+                  @cloudflare remote_ip ${lib.concatStringsSep " " cloudflareRanges}
+                  handle @cloudflare {
+                    ${auth}
                     ${proxy}
                   }
                   handle {
-                    basic_auth {
-                      ${svc.basicAuth.user} ${svc.basicAuth.hash}
-                    }
+                    respond "Forbidden" 403
+                  }
+                }
+              '' else if svc.basicAuth != null then ''
+                route {
+                  ${internalBranch}
+                  handle {
+                    ${auth}
                     ${proxy}
                   }
                 }

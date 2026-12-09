@@ -24,7 +24,8 @@ in {
   #     domains      = [ "pocketnoise.net" ];
   #   };
   # Each runs as its own unit, cloudflare-dyndns-<name>, sharing the package,
-  # frequency, and ipv4/ipv6/proxied settings of the main instance.
+  # frequency, and ipv4/ipv6 settings of the main instance; `proxied` can be
+  # set per zone (a zone with no WireGuard record can safely be proxied).
 
   options.services.cloudflare-dyndns-zones = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule {
@@ -36,6 +37,16 @@ in {
         domains = lib.mkOption {
           type        = lib.types.listOf lib.types.str;
           description = "Domain names to update records for.";
+        };
+        proxied = lib.mkOption {
+          type        = lib.types.bool;
+          default     = cfg.proxied;
+          defaultText = lib.literalExpression "config.services.cloudflare-dyndns.proxied";
+          description = ''
+            Orange-cloud these records (Cloudflare's HTTP proxy). Every update
+            writes the flag, so a dashboard toggle alone is undone at the next
+            IP change. Only for HTTP(S) hostnames, never a WireGuard endpoint.
+          '';
         };
       };
     });
@@ -80,7 +91,7 @@ in {
             ++ (if cfg.ipv4 then [ "-4" ] else [ "-no-4" ])
             ++ (if cfg.ipv6 then [ "-6" ] else [ "-no-6" ])
             ++ lib.optional cfg.deleteMissing "--delete-missing"
-            ++ lib.optional cfg.proxied "--proxied";
+            ++ lib.optional zone.proxied "--proxied";
         in ''
           export CLOUDFLARE_API_TOKEN_FILE=''${CREDENTIALS_DIRECTORY}/apiToken
           exec ${lib.getExe cfg.package} ${toString args}

@@ -233,8 +233,11 @@ in
   # pocketnoise.net lives in a different Cloudflare account than audioboss.win,
   # so it needs its own token (and its own DDNS unit, cloudflare-dyndns-pocketnoise).
   # Same token is used by Caddy for the pocketnoise.net wildcard cert.
+  # Proxied (orange cloud): this zone has no WireGuard record, and Caddy only
+  # lets Cloudflare in for the apex (see its expose entry, cloudflare = true).
   services.cloudflare-dyndns-zones.pocketnoise = {
     apiTokenFile = "/etc/cloudflare/pocketnoise-api-token";
+    proxied      = true;
     domains = [
       "pocketnoise.net"      # pcktnz-web public preview, password-protected for WAN clients
       "www.pocketnoise.net"  # redirects to the apex
@@ -724,10 +727,13 @@ in
       # pcktnz-web dev site: public preview, WAN clients need this password.
       # Generate the hash on lovefield (rotate/revoke = new hash + rebuild):
       #   nix run nixpkgs#caddy -- hash-password
+      # Behind Cloudflare's proxy: WAN traffic must come through Cloudflare,
+      # and the app sees the real visitor (see caddy-server's `cloudflare`).
       {
-        domain    = "pocketnoise.net";
-        subdomain = null;  # apex
-        port      = config.services.pcktnz-web.port;
+        domain     = "pocketnoise.net";
+        subdomain  = null;  # apex
+        port       = config.services.pcktnz-web.port;
+        cloudflare = true;
         basicAuth = { user = "preview"; hash = "$2a$14$zV06hxY8jAmKEDw6emPXuu4tIgpUHuMlEJdUPvL/SR9TT4Hp8cnTy"; };
       }
     ];
