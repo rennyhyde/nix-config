@@ -60,13 +60,71 @@ in {
       default     = "galac";
       description = "User that owns srcDir and runs the builds.";
     };
+
+    backup = {
+      dir = lib.mkOption {
+        type        = lib.types.nullOr lib.types.str;
+        default     = null;
+        example     = "/home/galac/backups/pcktnz-web";
+        description = ''
+          Where the daily site.db snapshots go (owned by `owner`, mode 0700),
+          e.g. a Syncthing folder shared Send Only to another machine. Its
+          parent must be on the same filesystem (snapshots are staged there
+          and renamed in, so Syncthing never sees a half-written file).
+          null disables the backup timer.
+        '';
+      };
+      keepDays = lib.mkOption {
+        type        = lib.types.ints.positive;
+        default     = 14;
+        description = "Snapshots older than this many days are deleted.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
     # Checkout dir, created once; the clone/pull and build happen as `owner`.
+    # The backup dir's parent too, so tmpfiles doesn't create it root-owned.
     systemd.tmpfiles.rules = [
       "d ${cfg.srcDir} 0755 ${cfg.owner} users -"
+    ] ++ lib.optionals (cfg.backup.dir != null) [
+      "d ${dirOf cfg.backup.dir} 0700 ${cfg.owner} users -"
+      "d ${cfg.backup.dir} 0700 ${cfg.owner} users -"
     ];
+
+    # Daily consistent snapshot of the live db. The db is in WAL mode and
+    # being written, so a plain file copy can be torn or miss recent writes;
+    # sqlite3's .backup uses SQLite's online backup API instead. Runs as root
+    # because the db sits under /var/lib/private (see the app's admin notes;
+    # SQLite chowns any -wal/-shm it creates back to the db's owner).
+    # Run one now: sudo systemctl start pcktnz-web-backup
+    systemd.services.pcktnz-web-backup = lib.mkIf (cfg.backup.dir != null) {
+      description = "Snapshot pcktnz-web's site.db";
+      path        = [ pkgs.sqlite pkgs.coreutils pkgs.findutils ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        set -euo pipefail
+        db=/var/lib/pcktnz-web/site.db
+        [ -f "$db" ] || { echo "no $db yet, nothing to back up"; exit 0; }
+        stage=$(mktemp -p ${lib.escapeShellArg (dirOf cfg.backup.dir)} .pcktnz-web-backup.XXXXXX)
+        trap 'rm -f "$stage"' EXIT
+        sqlite3 "$db" ".backup '$stage'"
+        check=$(sqlite3 "$stage" 'PRAGMA integrity_check')
+        [ "$check" = ok ] || { echo "snapshot failed integrity_check: $check" >&2; exit 1; }
+        chown ${cfg.owner}:users "$stage"
+        chmod 600 "$stage"
+        mv "$stage" ${lib.escapeShellArg cfg.backup.dir}/site-$(date +%F).db
+        find ${lib.escapeShellArg cfg.backup.dir} -maxdepth 1 -name 'site-*.db' -mtime +${toString cfg.backup.keepDays} -delete
+      '';
+    };
+    systemd.timers.pcktnz-web-backup = lib.mkIf (cfg.backup.dir != null) {
+      wantedBy    = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar         = "*-*-* 04:00:00";
+        Persistent         = true;   # catch up after downtime
+        RandomizedDelaySec = "15m";
+      };
+    };
 
     # git-lfs: the content/ media is in LFS, and `git lfs pull` must work on
     # lovefield. (The build toolchain itself comes from the repo's flake, via
@@ -117,6 +175,40 @@ in {
         ProtectHome      = true;
         PrivateTmp       = true;
         NoNewPrivileges  = true;
+
+        # Resource caps: the site is public, and visitors can start image
+        # renditions and ffmpeg runs (stills, web-copy encodes), so a flood
+        # must not starve the rest of lovefield (Jellyfin, Immich, …).
+        # The weights make it yield to other services under contention; the
+        # quota is a hard ceiling. Rust's available_parallelism() reads the
+        # cgroup quota, so media.rs sizes its rendition/encode pools to it.
+        CPUWeight        = 50;          # default 100
+        # Sized for lovefield (12 threads, 23 GiB; the site peaked at ~700 MB).
+        CPUQuota         = "400%";      # at most four threads' worth
+        IOWeight         = 50;
+        MemoryHigh       = "2G";        # throttle and reclaim above this
+        MemoryMax        = "3G";        # OOM-kill (then Restart=always) above this
+        TasksMax         = 1024;        # tokio's blocking pool alone may reach 512
+
+        # Further sandboxing (check with `systemd-analyze security pcktnz-web`).
+        # It only serves HTTP and runs ffmpeg on local files.
+        CapabilityBoundingSet   = "";
+        PrivateDevices          = true;
+        ProtectProc             = "invisible";
+        ProtectClock            = true;
+        ProtectHostname         = true;
+        ProtectKernelTunables   = true;
+        ProtectKernelModules    = true;
+        ProtectKernelLogs       = true;
+        ProtectControlGroups    = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+        RestrictNamespaces      = true;
+        RestrictRealtime        = true;
+        RestrictSUIDSGID        = true;
+        LockPersonality         = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter        = [ "@system-service" "~@privileged" ];
+        UMask                   = "0077";
       };
     };
 

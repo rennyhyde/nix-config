@@ -198,6 +198,9 @@ in
   services.pcktnz-web = {
     enable  = true;
     siteUrl = "https://pocketnoise.net";
+    # Daily site.db snapshots. Share this dir in galac's Syncthing as Send
+    # Only, with staggered versioning on the receiving machine.
+    backup.dir = "/home/galac/backups/pcktnz-web";
   };
 
   services.syncthing-users = {
