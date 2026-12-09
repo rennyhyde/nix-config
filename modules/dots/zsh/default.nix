@@ -7,9 +7,9 @@
     syntaxHighlighting.enable = true;
 
     shellAliases = {
-      ls      = "eza --icons";
-      ll      = "eza -l --icons --git";
-      la      = "eza -la --icons --git";
+      ls      = "eza --icons=auto";
+      ll      = "eza -l --icons=auto --git";
+      la      = "eza -la --icons=auto --git";
       cat     = "bat";
       grep    = "rg";
 
