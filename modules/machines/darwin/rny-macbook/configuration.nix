@@ -60,9 +60,10 @@
       "rustdesk"
       "touchdesigner"
       "obs"
-      "balenaetcher"
+      "etcher"
       "syncthing-app"
       "freecad"
+      "orbstack"      # Docker runtime; optional remote Immich ML server for lovefield (mom-photos-unification)
 
       # Not on homebrew or nix:
       #
@@ -71,6 +72,9 @@
     brews = [
       "wireguard-tools"
       "immich-go"
+      "exiftool"      # inspecting photo/video metadata (mom-photos-unification)
+      "uv"            # `uv tool install osxphotos`
+      "rsync"         # GNU rsync (macOS ships openrsync); copying the photo libraries
       "ffmpeg"
       "yt-dlp"
       "git-lfs"

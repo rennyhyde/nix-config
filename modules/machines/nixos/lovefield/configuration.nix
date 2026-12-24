@@ -1,5 +1,12 @@
 { config, pkgs, lib, ... }:
 let
+  # See the Immich block: only run Immich once storage/immich is mounted.
+  immichNeedsDataset = {
+    after    = [ "zfs-mount.service" ];
+    requires = [ "zfs-mount.service" ];
+    unitConfig.ConditionPathIsMountPoint = "/mnt/storage/immich";
+  };
+
   # EC register 0x98 (offset 152) controls cooler boost on MSI GF63 EC 16R3EMS1.101.
   # 0x80 = max fans (cooler boost), 0x02 = firmware auto curve.
   fanControlScript = pkgs.writeShellScript "msi-fan-control" ''
@@ -219,8 +226,7 @@ in
     # and WAN clients get 403 from Caddy regardless of what Cloudflare returns.
     "music.audioboss.win"
     "media.audioboss.win"
-    # photos.audioboss.win intentionally omitted — Immich is VPN-only (see caddy-server.expose),
-    # resolved locally via AdGuard Home's *.audioboss.win rewrite; no public DNS needed.
+    "photos.audioboss.win"  # Immich: public so family (Mom) can use it without a VPN; guarded by Immich logins
     "git.audioboss.win"
     "paper.audioboss.win"
     "lovefield.audioboss.win"
@@ -421,7 +427,11 @@ in
     '';
   };
 
-  # Immich (self-hosted photo backup), VPN-only.
+  # Immich (self-hosted photo backup). Public at photos.audioboss.win, so family
+  # members can use the web UI and phone app without WireGuard. Immich's own
+  # logins are the only gate, so: strong unique passwords, no open registration
+  # (accounts are created by the admin), and keep the pinned image reasonably current
+  # for security fixes.
   # DB secret lives at /etc/immich/db.env (root:root, chmod 600) — placed manually via
   # rsync from the Mac, never committed to this repo. Must contain:
   #   DB_PASSWORD=<random>
@@ -439,6 +449,13 @@ in
         ${pkgs.podman}/bin/podman network create immich
     '';
   };
+
+  # storage/immich is its own ZFS dataset (snapshotted by sanoid, storage.nix). Don't
+  # start Immich unless it's mounted, or it would write into the empty mountpoint
+  # directory on the parent dataset. RequiresMountsFor wouldn't help: ZFS mounts come
+  # from zfs-mount.service, not from systemd mount units.
+  systemd.services.podman-immich-postgres = immichNeedsDataset;
+  systemd.services.podman-immich-server   = immichNeedsDataset;
 
   systemd.tmpfiles.rules = [
     "d /mnt/storage/immich/upload 0755 root root -"
@@ -714,7 +731,7 @@ in
       { subdomain = "sync-mir";   port = 8385; internalOnly = true;}  # Syncthing (mir)
       { subdomain = "media";      port = 8096; }                   # Jellyfin (caddy sanity check)
       { subdomain = "dns";        port = 3000; internalOnly = true;}
-      { subdomain = "photos";     port = 2283; internalOnly = true;}  # Immich
+      { subdomain = "photos";     port = 2283; }   # Immich (public — see the Immich block above)
       { subdomain = "music";      port = 4533; }   # Navidrome
       { subdomain = "torrent";    port = 8080; internalOnly = true;}  # qBittorrent (VPN-confined)
       # { subdomain = "docs";    port = 28981; }  # Paperless
