@@ -436,6 +436,40 @@ in
   # rsync from the Mac, never committed to this repo. Must contain:
   #   DB_PASSWORD=<random>
   #   POSTGRES_PASSWORD=<same random value>
+  # fail2ban: Immich is public and has no login rate limiting of its own. Bans an IP on
+  # 80/443 after 5 failed logins in 10 min, for 1h, doubling for repeat offenders (max 1 week).
+  # Caddy passes the real client IP through, and Immich logs it as
+  #   "... WARN [Api:AuthService~xyz] Failed login attempt for user <email> from ip address <ip>"
+  # The email is attacker-controlled, so the regex takes the IP only from the end of the
+  # line (\S+ user, anchored with $). That stops anyone framing another IP by typing
+  # "from ip address 1.2.3.4" into the email field.
+  # LAN and VPN are never banned, so a typo at home can't lock anyone out.
+  # NixOS also enables its default sshd jail with this.
+  #   sudo fail2ban-client status immich          # current bans
+  #   sudo fail2ban-client set immich unbanip <ip>
+  services.fail2ban = {
+    enable   = true;
+    ignoreIP = [ "10.0.0.0/24" "10.134.0.0/24" ];
+    bantime-increment = {
+      enable  = true;
+      maxtime = "1w";
+    };
+    jails.immich = {
+      filter.Definition = {
+        failregex    = ''Failed login attempt for user \S+ from ip address <ADDR>$'';
+        ignoreregex  = "";
+        journalmatch = "_SYSTEMD_UNIT=podman-immich-server.service";
+      };
+      settings = {
+        backend  = "systemd";
+        port     = "http,https";
+        maxretry = 5;
+        findtime = "10m";
+        bantime  = "1h";
+      };
+    };
+  };
+
   virtualisation.podman.enable = true;
   virtualisation.oci-containers.backend = "podman";
 
