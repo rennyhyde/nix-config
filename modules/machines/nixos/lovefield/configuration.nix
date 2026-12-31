@@ -172,6 +172,7 @@ in
       "mir-bigphone"
       "mir-macbook"
       "mir-imac"
+      "gonk"
     ];
   };
 
