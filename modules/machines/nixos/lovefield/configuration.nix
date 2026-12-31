@@ -88,6 +88,7 @@ in
     ../../../services/projectsend     # large-file sharing for external partners
     ../../../services/filebrowser-quantum # web file manager + share links (files.audioboss.win)
     ../../../services/pcktnz-web      # personal site (public, behind Cloudflare's proxy)
+    ../../../services/mom-icloud      # manual iCloud -> Immich import for Mom
   ];
 
   networking.hostName = "lovefield";

@@ -3,6 +3,7 @@
   environment.systemPath = [
   	"/opt/homebrew/bin"
   	"/opt/homebrew/sbin"
+  	"/Users/galac/.local/bin"   # `uv tool install` binaries (osxphotos)
  	  "/Library/TeX/texbin"
   ];
 
@@ -64,7 +65,7 @@
       "syncthing-app"
       "freecad"
       "orbstack"      # Docker runtime; optional remote Immich ML server for lovefield (mom-photos-unification)
-
+      #"jellyfin"
       # Not on homebrew or nix:
       #
       # Serato DJ Pro
