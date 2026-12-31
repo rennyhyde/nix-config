@@ -522,7 +522,7 @@ in
     };
 
     immich-server = {
-      image = "ghcr.io/immich-app/immich-server:v3.0.3";  # pin explicit version; check docs.immich.app/install/upgrading before bumping
+      image = "ghcr.io/immich-app/immich-server:v3.4.3";  # pin explicit version; check docs.immich.app/install/upgrading before bumping
       autoStart = true;
       environment = {
         DB_HOSTNAME    = "immich-postgres";
